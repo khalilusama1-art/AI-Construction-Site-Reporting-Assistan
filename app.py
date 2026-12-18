@@ -148,7 +148,11 @@ def get_client():
     key = get_secret("GROQ_API_KEY")
     if not key:
         return None
-    from groq import Groq
+    try:
+        from groq import Groq
+    except ImportError:
+        notify("error", "The 'groq' package is not installed. Check that requirements.txt is in the repo root, then reboot the app.")
+        return None
     return Groq(api_key=key)
 
 
@@ -338,7 +342,7 @@ def pick_audio():
 def cb_transcribe():
     client = get_client()
     if client is None:
-        return notify("error", "No Groq API key found. Add GROQ_API_KEY to Streamlit secrets, or type the transcript manually.")
+        return None if ss.notice else notify("error", "No Groq API key found. Add GROQ_API_KEY to Streamlit secrets, or type the transcript manually.")
     name, data = pick_audio()
     if not data:
         return notify("error", "Record or upload an audio file first (tab 2).")
@@ -369,18 +373,22 @@ def cb_transcribe():
 def cb_extract():
     client = get_client()
     if client is None:
-        return notify("error", "No Groq API key found. Add GROQ_API_KEY to secrets, or use the prepared demo sample.")
+        return None if ss.notice else notify("error", "No Groq API key found. Add GROQ_API_KEY to secrets, or use the prepared demo sample.")
     text = ss.transcript.strip()
     if not text:
         return notify("error", "The transcript is empty. Transcribe audio or type the update first.")
     user_msg = (f"Report date: {ss.get('report_date')}\nProject: {ss.get('proj_name', '')}\n\nTRANSCRIPT:\n{text}")
     try:
         resp = client.chat.completions.create(
-            model=ss.get("llm_model", "llama-3.3-70b-versatile"),
+            model=ss.get("llm_model", "openai/gpt-oss-120b"),
             messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_msg}],
             response_format={"type": "json_object"}, temperature=0.0,
         )
-        raw = json.loads(resp.choices[0].message.content)
+        content = (resp.choices[0].message.content or "").strip()
+        if not content.startswith("{"):          # tolerate code fences / stray text around the JSON
+            m = re.search(r"\{.*\}", content, re.S)
+            content = m.group(0) if m else content
+        raw = json.loads(content)
     except json.JSONDecodeError:
         return notify("error", "The AI returned text that is not valid JSON. Please press Extract again.")
     except Exception as e:
@@ -599,7 +607,7 @@ with st.sidebar:
     st.caption("Groq API key: " + ("✅ found" if get_secret("GROQ_API_KEY") else "❌ not found (add GROQ_API_KEY to secrets)"))
     st.text_input("Speech-to-text model", value=get_secret("GROQ_STT_MODEL", "whisper-large-v3"), key="stt_model",
                   help="whisper-large-v3 = best accuracy; whisper-large-v3-turbo = faster")
-    st.text_input("LLM model (extraction)", value=get_secret("GROQ_LLM_MODEL", "llama-3.3-70b-versatile"), key="llm_model",
+    st.text_input("LLM model (extraction)", value=get_secret("GROQ_LLM_MODEL", "openai/gpt-oss-120b"), key="llm_model",
                   help="Any chat model currently listed in the Groq console that supports JSON output")
     st.checkbox("Add construction vocabulary hint to speech recognition (English / auto only)", value=True, key="use_vocab")
     st.divider()
